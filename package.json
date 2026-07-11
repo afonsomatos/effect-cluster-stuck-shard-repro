@@ -5,6 +5,7 @@
   "type": "module",
   "description": "Deterministic reproduction of an @effect/cluster shard handoff retaining a PostgreSQL advisory lock indefinitely",
   "scripts": {
+    "postinstall": "patch-package --error-on-fail",
     "prerepro": "docker compose down --volumes --remove-orphans && docker compose up --detach --wait postgres",
     "repro": "tsx src/repro.ts",
     "postrepro": "docker compose down --volumes --remove-orphans",
@@ -27,6 +28,7 @@
   "devDependencies": {
     "@types/node": "20.19.41",
     "@types/pg": "8.15.5",
+    "patch-package": "8.0.1",
     "tsx": "4.22.3",
     "typescript": "7.0.2"
   }

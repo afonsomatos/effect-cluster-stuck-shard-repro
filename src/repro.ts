@@ -39,9 +39,10 @@ try {
     a.output().includes("BLOCKED_FINALIZER_STARTED")
   )
 
-  // Default entityTerminationTimeout is 15 seconds. The shard is still stuck
-  // after that deadline because the timeout does not cover the whole drain.
-  await new Promise((resolve) => setTimeout(resolve, 17_000))
+  // The patch bounds the complete drain with the default 15 second timeout.
+  await waitFor("ClusterCron to resume on runner B", async () =>
+    b.output().includes("i'm alive")
+  )
 
   const runners = await pool.query(`
     SELECT count(*)::int AS count,
@@ -53,29 +54,28 @@ try {
     FROM pg_locks JOIN pg_stat_activity USING (pid)
     WHERE locktype = 'advisory' AND granted AND objid = 1000001
   `)
-  const heartbeat = await pool.query(`
-    SELECT entity_id, shard_id, processed
+  const overdue = await pool.query(`
+    SELECT count(*)::int AS count
     FROM cluster_messages
-    WHERE entity_type = 'ClusterCron/Alive' AND tag = 'run'
-    ORDER BY rowid DESC LIMIT 1
+    WHERE entity_type = 'ClusterCron/Alive'
+      AND tag = 'run'
+      AND processed = false
+      AND entity_id::timestamptz < now() - interval '2 seconds'
   `)
 
-  const message = heartbeat.rows[0]
   if (
     runners.rows[0].count !== 2 ||
     Number(runners.rows[0].oldest_heartbeat_seconds) > 15 ||
-    lock.rows[0]?.application_name !== "runner-a" ||
-    !message ||
-    message.processed ||
-    Date.parse(message.entity_id) > Date.now()
+    lock.rows[0]?.application_name !== "runner-b" ||
+    overdue.rows[0].count !== 0
   ) {
-    throw new Error("Expected stuck-shard state was not observed")
+    throw new Error("Expected recovered shard state was not observed")
   }
 
-  console.log("\nBUG REPRODUCED")
+  console.log("\nPATCH VERIFIED")
   console.log("- both runners are healthy")
-  console.log("- default:1 is assigned to runner B but its advisory lock is held by runner A")
-  console.log(`- overdue ClusterCron heartbeat ${message.entity_id} is processed=false`)
+  console.log("- default:1 transferred to runner B after the bounded drain timeout")
+  console.log("- ClusterCron resumed with no overdue unprocessed heartbeat")
 } finally {
   for (const child of children) child.kill("SIGKILL")
   await pool.end()

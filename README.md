@@ -1,9 +1,9 @@
-# `@effect/cluster` stuck ClusterCron reproduction
+# Experimental `@effect/cluster` shard-drain patch
 
-Minimal reproduction for `@effect/cluster@0.58.2`. Two healthy runners use
-PostgreSQL advisory locks. During rebalance, runner A starts releasing the only
-shard but an entity finalizer never completes. A keeps refreshing the lock while
-the hash ring assigns the shard to B, so a persisted `ClusterCron` stops.
+This branch applies an experimental `patch-package` fix to
+`@effect/cluster@0.58.2`. It bounds the complete shard drain with
+`entityTerminationTimeout`, releases the advisory lock after that deadline, and
+verifies that the persisted `ClusterCron` resumes on runner B.
 
 ```bash
 npm install
@@ -23,19 +23,25 @@ ClusterCron.make({
 })
 ```
 
-The repro uses Effect defaults, including the 15-second
+The test uses Effect defaults, including the 15-second
 `entityTerminationTimeout`. The only sharding overrides are the two local
-addresses and `shardsPerGroup: 1` to isolate the failure.
+addresses and `shardsPerGroup: 1`.
 
-After waiting beyond the termination timeout, it asserts:
+It asserts:
 
 - both runner heartbeats are fresh;
-- PostgreSQL lock `1000001` is still owned by runner A;
-- the overdue `ClusterCron/Alive` message remains `processed=false`.
+- PostgreSQL lock `1000001` transfers to runner B;
+- runner B emits `"i'm alive"`;
+- no overdue `ClusterCron/Alive` message remains unprocessed.
 
-Expected: the termination timeout bounds the complete shard drain, or the old
-runner stops retaining the lock.
+The generated patch is
+[`patches/@effect+cluster+0.58.2.patch`](patches/@effect+cluster+0.58.2.patch)
+and is applied by `patch-package` during `npm install`.
 
-Actual: `releaseShard` waits indefinitely for `interruptShard`, while the
-refresh loop continues refreshing `releasingShards`. Both runners stay healthy,
-but the shard has no active processor.
+## Safety warning
+
+This proves the availability fix works for a blocked cleanup finalizer. It is
+not yet an upstream-safe general solution: the timed-out cleanup continues in a
+detached fiber, so an uninterruptible handler or finalizer could overlap with
+work on runner B. A production-quality fix should add fencing or fail/terminate
+the old runner when the drain deadline expires.

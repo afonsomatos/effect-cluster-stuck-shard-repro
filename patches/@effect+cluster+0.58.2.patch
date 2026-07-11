@@ -1,0 +1,81 @@
+diff --git a/node_modules/@effect/cluster/dist/cjs/Sharding.js b/node_modules/@effect/cluster/dist/cjs/Sharding.js
+index b07480f..ae4fb57 100644
+--- a/node_modules/@effect/cluster/dist/cjs/Sharding.js
++++ b/node_modules/@effect/cluster/dist/cjs/Sharding.js
+@@ -112,9 +112,18 @@ const make = /*#__PURE__*/Effect.gen(function* () {
+       const fibers = Arr.empty();
+       for (const state of entityManagers.values()) {
+         if (state.status === "closed") continue;
+-        fibers.push(yield* Effect.fork(state.manager.interruptShard(shardId)));
++        fibers.push(yield* Effect.fork(state.manager.interruptShard(shardId).pipe(Effect.disconnect)));
++      }
++      const interrupted = yield* (0, _fiber.joinAllDiscard)(fibers).pipe(Effect.timeoutOption(config.entityTerminationTimeout));
++      if (Option.isNone(interrupted)) {
++        yield* Effect.logWarning("Timed out interrupting shard entities; releasing shard lock").pipe(Effect.annotateLogs({
++          package: "@effect/cluster",
++          module: "Sharding",
++          fiber: "releaseShard",
++          runner: selfAddress,
++          shardId
++        }));
+       }
+-      yield* (0, _fiber.joinAllDiscard)(fibers);
+       yield* runnerStorage.release(selfAddress, shardId);
+       MutableHashSet.remove(releasingShards, shardId);
+       yield* storage.unregisterShardReplyHandlers(shardId);
+diff --git a/node_modules/@effect/cluster/dist/esm/Sharding.js b/node_modules/@effect/cluster/dist/esm/Sharding.js
+index 7ed29da..b8ab504 100644
+--- a/node_modules/@effect/cluster/dist/esm/Sharding.js
++++ b/node_modules/@effect/cluster/dist/esm/Sharding.js
+@@ -104,9 +104,18 @@ const make = /*#__PURE__*/Effect.gen(function* () {
+       const fibers = Arr.empty();
+       for (const state of entityManagers.values()) {
+         if (state.status === "closed") continue;
+-        fibers.push(yield* Effect.fork(state.manager.interruptShard(shardId)));
++        fibers.push(yield* Effect.fork(state.manager.interruptShard(shardId).pipe(Effect.disconnect)));
++      }
++      const interrupted = yield* joinAllDiscard(fibers).pipe(Effect.timeoutOption(config.entityTerminationTimeout));
++      if (Option.isNone(interrupted)) {
++        yield* Effect.logWarning("Timed out interrupting shard entities; releasing shard lock").pipe(Effect.annotateLogs({
++          package: "@effect/cluster",
++          module: "Sharding",
++          fiber: "releaseShard",
++          runner: selfAddress,
++          shardId
++        }));
+       }
+-      yield* joinAllDiscard(fibers);
+       yield* runnerStorage.release(selfAddress, shardId);
+       MutableHashSet.remove(releasingShards, shardId);
+       yield* storage.unregisterShardReplyHandlers(shardId);
+diff --git a/node_modules/@effect/cluster/src/Sharding.ts b/node_modules/@effect/cluster/src/Sharding.ts
+index 129637f..54616c2 100644
+--- a/node_modules/@effect/cluster/src/Sharding.ts
++++ b/node_modules/@effect/cluster/src/Sharding.ts
+@@ -268,9 +268,24 @@ const make = Effect.gen(function*() {
+         const fibers = Arr.empty<Fiber.RuntimeFiber<void>>()
+         for (const state of entityManagers.values()) {
+           if (state.status === "closed") continue
+-          fibers.push(yield* Effect.fork(state.manager.interruptShard(shardId)))
++          fibers.push(yield* Effect.fork(
++            state.manager.interruptShard(shardId).pipe(Effect.disconnect)
++          ))
++        }
++        const interrupted = yield* joinAllDiscard(fibers).pipe(
++          Effect.timeoutOption(config.entityTerminationTimeout)
++        )
++        if (Option.isNone(interrupted)) {
++          yield* Effect.logWarning("Timed out interrupting shard entities; releasing shard lock").pipe(
++            Effect.annotateLogs({
++              package: "@effect/cluster",
++              module: "Sharding",
++              fiber: "releaseShard",
++              runner: selfAddress,
++              shardId
++            })
++          )
+         }
+-        yield* joinAllDiscard(fibers)
+         yield* runnerStorage.release(selfAddress, shardId)
+         MutableHashSet.remove(releasingShards, shardId)
+         yield* storage.unregisterShardReplyHandlers(shardId)
